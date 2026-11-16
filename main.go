@@ -146,9 +146,9 @@ func processCommand() int {
 	if err := sshClient.Connect(controlConnection); err != nil {
 		if exitError, ok := err.(*exec.ExitError); ok {
 			return exitError.ExitCode()
-		} else {
-			return 999
 		}
+		log.Error(err)
+		return 255
 	}
 
 	return 0
