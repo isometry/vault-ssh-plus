@@ -125,10 +125,6 @@ func (c *Client) ParseConfig() error {
 			if value == "yes" {
 				c.Extensions.X11Forwarding = true
 			}
-		case "forwardx11trusted":
-			if value == "yes" {
-				c.Extensions.X11Forwarding = true
-			}
 		case "identityagent":
 			c.ForceIdentityAgent = true
 		case "localforward":
