@@ -201,8 +201,9 @@ func (c *Client) Connect(connectionSharing bool) error {
 	cmd := exec.Command(clientBinary, c.Args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
-	// Catch signals so we outlive ssh and our deferred cleanup runs. A terminal
-	// delivers SIGINT/SIGQUIT to ssh itself; only SIGTERM needs forwarding.
+	// Catch signals so we outlive ssh and our deferred cleanup runs, and pass
+	// them on so a signal sent to vssh alone still stops ssh. (A terminal also
+	// signals ssh directly; the duplicate is harmless.)
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
 	defer signal.Stop(sigs)
@@ -212,9 +213,7 @@ func (c *Client) Connect(connectionSharing bool) error {
 	}
 	go func() {
 		for s := range sigs {
-			if s == syscall.SIGTERM {
-				_ = cmd.Process.Signal(s)
-			}
+			_ = cmd.Process.Signal(s)
 		}
 	}()
 
