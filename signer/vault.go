@@ -5,7 +5,6 @@ import (
 	"os"
 
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"strings"
 
@@ -68,12 +67,12 @@ func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error)
 
 	if options.Mode == "sign" {
 		if strings.HasPrefix(options.PublicKey, "~/") {
-			currentUser, _ := user.Current()
+			home, err := os.UserHomeDir()
 			if err != nil {
-				return nil, errors.Wrap(err, "getting current user")
+				return nil, errors.Wrap(err, "getting home directory")
 			}
 
-			options.PublicKey = filepath.Join(currentUser.HomeDir, options.PublicKey[2:])
+			options.PublicKey = filepath.Join(home, options.PublicKey[2:])
 		}
 
 		var publicKey []byte
