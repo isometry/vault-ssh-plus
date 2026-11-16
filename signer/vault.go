@@ -49,14 +49,55 @@ type Extensions struct {
 	X11Forwarding   bool `long:"x11-forwarding" env:"VAULT_SSH_X11_FORWARDING" description:"Force permit-X11-forwarding extension"`
 }
 
+const (
+	// ssh(1) short options that take a value
+	sshValueFlags = "BbcDEeFIiJLlmOoPpQRSWw"
+	// our long options that take a value
+	signerValueFlags = "--mode --type --bits --path --role --ttl --public-key"
+)
+
+// splitDestination splits ssh arguments into the options before the destination
+// and everything from the destination on, so that the remote command is never
+// parsed for our flags (e.g. `vssh host cmd --path /data`).
+func splitDestination(args []string) (options, rest []string) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--" || len(arg) < 2 || arg[0] != '-':
+			return args[:i], args[i:]
+		case strings.HasPrefix(arg, "--"):
+			// "--ttl 60" takes the next argument; "--ttl=60" does not
+			if strings.Contains(" "+signerValueFlags+" ", " "+arg+" ") {
+				i++
+			}
+		default:
+			// a cluster like -vvv or -Nf; a value flag takes the rest of the
+			// cluster (-p22) or, if last, the next argument (-p 22)
+			for j := 1; j < len(arg); j++ {
+				if strings.IndexByte(sshValueFlags, arg[j]) >= 0 {
+					if j == len(arg)-1 {
+						i++
+					}
+					break
+				}
+			}
+		}
+	}
+
+	return args, nil
+}
+
 func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error) {
 	var options Options
 
+	optionArgs, rest := splitDestination(args)
+
 	parser := flags.NewParser(&options, flags.PassDoubleDash|flags.IgnoreUnknown)
-	unparsedArgs, err = parser.ParseArgs(args)
+	unparsedArgs, err = parser.ParseArgs(optionArgs)
 	if err != nil {
 		return nil, fmt.Errorf("parsing arguments: %w", err)
 	}
+	unparsedArgs = append(unparsedArgs, rest...)
 
 	// explicitly setting a public key forces sign mode
 	if options.PublicKey != "" {
