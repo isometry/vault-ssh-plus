@@ -17,12 +17,14 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// exec.LookPath resolves this to vault.exe on Windows
+const clientBinary = "vault"
+
 type Client struct {
-	API        *api.Client
-	RoleConfig map[string]any
-	Options    Options
-	PublicKey  []byte
-	SignedKey  string
+	API       *api.Client
+	Options   Options
+	PublicKey []byte
+	SignedKey string
 }
 
 // Options define signer-specific flags
@@ -101,11 +103,6 @@ func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error)
 }
 
 func (c *Client) SetPublicKey(publicKey []byte) (err error) {
-	// publicKey, err := ioutil.ReadFile(fn)
-	// if err != nil {
-	// 	return fmt.Errorf("reading public key: %w", err)
-	// }
-
 	_, _, _, _, err = ssh.ParseAuthorizedKey(publicKey)
 	if err != nil {
 		return fmt.Errorf("parsing public key: %w", err)

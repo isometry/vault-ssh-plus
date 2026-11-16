@@ -20,7 +20,6 @@ type InternalAgent struct {
 	socketDir  string
 	socketFile string
 	listener   net.Listener
-	stop       chan bool
 	stopped    chan bool
 }
 
@@ -34,12 +33,12 @@ func NewInternalAgent() (ia *InternalAgent, err error) {
 		keyring:    agent.NewKeyring(),
 		socketDir:  socketDir,
 		socketFile: filepath.Join(socketDir, "agent.sock"),
-		stop:       make(chan bool),
 		stopped:    make(chan bool),
 	}
 
 	ia.listener, err = net.Listen("unix", ia.socketFile)
 	if err != nil {
+		os.RemoveAll(socketDir)
 		return nil, err
 	}
 
@@ -50,28 +49,21 @@ func NewInternalAgent() (ia *InternalAgent, err error) {
 func (ia *InternalAgent) run() {
 	defer close(ia.stopped)
 	for {
-		select {
-		case <-ia.stop:
-			return
-		default:
-			conn, err := ia.listener.Accept()
-			if err != nil {
-				select {
-				case <-ia.stop:
-					return
-				default:
-					log.Fatalf("could not accept connection to agent %v", err)
-					continue
-				}
+		conn, err := ia.listener.Accept()
+		if err != nil {
+			// Stop() closes the listener; anything else is a real failure
+			if !errors.Is(err, net.ErrClosed) {
+				log.Errorf("could not accept connection to agent: %v", err)
 			}
-			go func(c net.Conn) {
-				defer c.Close()
-				err := agent.ServeAgent(ia.keyring, c)
-				if err != nil && !errors.Is(err, io.EOF) {
-					log.Printf("could not serve ssh agent %v", err)
-				}
-			}(conn)
+			return
 		}
+		go func(c net.Conn) {
+			defer c.Close()
+			err := agent.ServeAgent(ia.keyring, c)
+			if err != nil && !errors.Is(err, io.EOF) {
+				log.Printf("could not serve ssh agent %v", err)
+			}
+		}(conn)
 	}
 }
 
@@ -93,7 +85,6 @@ func (ia *InternalAgent) AddSignedKeyPair(privateKeyStr string, signedKeyStr str
 }
 
 func (ia *InternalAgent) Stop() {
-	close(ia.stop)
 	ia.listener.Close()
 	<-ia.stopped
 	os.RemoveAll(ia.socketDir)

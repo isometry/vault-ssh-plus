@@ -17,15 +17,14 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// exec.LookPath resolves this to ssh.exe on Windows
+const clientBinary = "ssh"
+
 type Client struct {
 	Args               []string
-	HostConfig         []string
 	User               string
-	Hostname           string
 	Extensions         Extensions
 	CertificateString  string
-	CertificateFile    string
-	CertificateObject  *ssh.Certificate
 	ForceIdentityAgent bool
 }
 
@@ -88,7 +87,6 @@ type Extensions struct {
 	AgentForwarding bool
 	PortForwarding  bool
 	NoPTY           bool
-	UserRC          bool
 	X11Forwarding   bool
 }
 
@@ -122,8 +120,6 @@ func (c *Client) parseConfig(r io.Reader) {
 		switch key {
 		case "user":
 			c.User = value
-		case "hostname":
-			c.Hostname = value
 		case "dynamicforward":
 			c.Extensions.PortForwarding = true
 		case "forwardagent":
@@ -162,12 +158,14 @@ func (c *Client) PrependArgs(args []string) {
 	c.Args = append(args, c.Args...)
 }
 
-// SetSignedKey sets Client.SignedKey
-func (c *Client) SetSignedKey(key string) (err error) {
+// SetSignedKey validates the certificate and stores it for WriteCertificateFile
+func (c *Client) SetSignedKey(key string) error {
+	if _, err := ParseSignedKey(key); err != nil {
+		return err
+	}
 	c.CertificateString = key
-	c.CertificateObject, err = ParseSignedKey(key)
 
-	return
+	return nil
 }
 
 // WriteCertificateFile writes an ephemeral certificate file to disk

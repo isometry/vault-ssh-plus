@@ -178,19 +178,8 @@ func overrideUser(vaultClient *signer.Client, sshClient *openssh.Client) bool {
 }
 
 func updateRequestExtensions(reqExt *signer.Extensions, sshExt *openssh.Extensions) {
-	if !reqExt.AgentForwarding && sshExt.AgentForwarding {
-		reqExt.AgentForwarding = true
-	}
-
-	if !reqExt.NoPTY && sshExt.NoPTY {
-		reqExt.NoPTY = true
-	}
-
-	if !reqExt.PortForwarding && sshExt.PortForwarding {
-		reqExt.PortForwarding = true
-	}
-
-	if !reqExt.X11Forwarding && sshExt.X11Forwarding {
-		reqExt.X11Forwarding = true
-	}
+	reqExt.AgentForwarding = reqExt.AgentForwarding || sshExt.AgentForwarding
+	reqExt.NoPTY = reqExt.NoPTY || sshExt.NoPTY
+	reqExt.PortForwarding = reqExt.PortForwarding || sshExt.PortForwarding
+	reqExt.X11Forwarding = reqExt.X11Forwarding || sshExt.X11Forwarding
 }
