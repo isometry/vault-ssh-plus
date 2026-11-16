@@ -117,7 +117,8 @@ func (c *Client) ParseConfig() error {
 		case "dynamicforward":
 			c.Extensions.PortForwarding = true
 		case "forwardagent":
-			if value == "yes" {
+			// ForwardAgent may be "yes", "no" or an agent socket path
+			if value != "no" {
 				c.Extensions.AgentForwarding = true
 			}
 		case "forwardx11":
