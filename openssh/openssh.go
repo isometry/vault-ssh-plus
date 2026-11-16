@@ -3,6 +3,7 @@ package openssh
 import (
 	"bufio"
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -100,7 +101,14 @@ func (c *Client) ParseConfig() error {
 		return errors.Wrap(err, "getting ssh_config")
 	}
 
-	scanner := bufio.NewScanner(bytes.NewReader(output))
+	c.parseConfig(bytes.NewReader(output))
+
+	return nil
+}
+
+// parseConfig updates the Client from the `ssh -G` output read from r
+func (c *Client) parseConfig(r io.Reader) {
+	scanner := bufio.NewScanner(r)
 
 	for scanner.Scan() {
 		split := strings.SplitN(scanner.Text(), " ", 2)
@@ -138,8 +146,6 @@ func (c *Client) ParseConfig() error {
 			}
 		}
 	}
-
-	return nil
 }
 
 // ControlConnection checks for the existence of an active control connection
