@@ -189,8 +189,8 @@ func GetVaultClient() (*api.Client, error) {
 	return vaultClient, nil
 }
 
-// connect lazily creates the Vault client, so runs that never talk to Vault
-// (e.g. reusing a ControlMaster connection) need neither a token nor Vault.
+// connect lazily creates the Vault client, so a missing token or unreachable
+// Vault only becomes fatal when a certificate is actually needed.
 func (c *Client) connect() error {
 	if c.API != nil {
 		return nil
