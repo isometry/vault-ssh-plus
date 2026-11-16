@@ -95,11 +95,6 @@ func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error)
 		}
 	}
 
-	client.API, err = GetVaultClient()
-	if err != nil {
-		return nil, errors.Wrap(err, "initializing Vault client")
-	}
-
 	client.Options = options
 
 	return unparsedArgs, nil
@@ -156,7 +151,28 @@ func GetVaultClient() (*api.Client, error) {
 	return vaultClient, nil
 }
 
+// connect lazily creates the Vault client, so runs that never talk to Vault
+// (e.g. reusing a ControlMaster connection) need neither a token nor Vault.
+func (c *Client) connect() error {
+	if c.API != nil {
+		return nil
+	}
+
+	api, err := GetVaultClient()
+	if err != nil {
+		return errors.Wrap(err, "initializing Vault client")
+	}
+	c.API = api
+
+	return nil
+}
+
 func (c *Client) GetRoleData() map[string]any {
+	if err := c.connect(); err != nil {
+		log.Debug(err)
+		return nil
+	}
+
 	secret, err := c.API.Logical().Read(fmt.Sprintf("%s/roles/%s", c.Options.Path, c.Options.Role))
 	if err != nil || secret == nil {
 		return nil
@@ -191,6 +207,10 @@ func (c *Client) GetAllowedUser() string {
 
 // SignKey signs the configured public key, sets the SignedKey property to the filename of the signed key and returns the filename
 func (c *Client) SignKey(principal string) (string, error) {
+	if err := c.connect(); err != nil {
+		return "", err
+	}
+
 	request := make(map[string]any)
 
 	request["public_key"] = string(c.PublicKey)
@@ -213,6 +233,10 @@ func (c *Client) SignKey(principal string) (string, error) {
 
 // GenerateSignedKeypair gets a (private, signed) key-pair
 func (c *Client) GenerateSignedKeypair(principal string) (privateKey string, signedKey string, err error) {
+	if err = c.connect(); err != nil {
+		return
+	}
+
 	request := make(map[string]any)
 
 	request["cert_type"] = "user"
