@@ -21,10 +21,11 @@ import (
 const clientBinary = "vault"
 
 type Client struct {
-	API       *api.Client
-	Options   Options
-	PublicKey []byte
-	SignedKey string
+	API        *api.Client
+	connectErr error // first failure of connect(), so the token helper runs once
+	Options    Options
+	PublicKey  []byte
+	SignedKey  string
 }
 
 // Options define signer-specific flags
@@ -192,13 +193,14 @@ func GetVaultClient() (*api.Client, error) {
 // connect lazily creates the Vault client, so a missing token or unreachable
 // Vault only becomes fatal when a certificate is actually needed.
 func (c *Client) connect() error {
-	if c.API != nil {
-		return nil
+	if c.API != nil || c.connectErr != nil {
+		return c.connectErr
 	}
 
 	api, err := GetVaultClient()
 	if err != nil {
-		return fmt.Errorf("initializing Vault client: %w", err)
+		c.connectErr = fmt.Errorf("initializing Vault client: %w", err)
+		return c.connectErr
 	}
 	c.API = api
 
