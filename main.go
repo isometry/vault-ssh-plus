@@ -34,7 +34,7 @@ func showVersion() {
 func init() {
 	options.Version = showVersion
 
-	parser := flags.NewParser(&options, flags.Default)
+	parser := flags.NewParser(&options, flags.Default|flags.PassAfterNonOption)
 	parser.Usage = "[options] destination [command]"
 	if _, err := parser.ParseArgs(os.Args[1:]); err != nil {
 		if flagsErr, ok := err.(*flags.Error); ok && flagsErr.Type == flags.ErrHelp {
