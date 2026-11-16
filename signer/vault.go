@@ -226,7 +226,14 @@ func (c *Client) SignKey(principal string) (string, error) {
 		return "", err
 	}
 
-	c.SignedKey = signedKeySecret.Data["signed_key"].(string)
+	if signedKeySecret == nil {
+		return "", errors.New("empty response from Vault")
+	}
+	signedKey, ok := signedKeySecret.Data["signed_key"].(string)
+	if !ok {
+		return "", errors.New("Vault response has no signed_key")
+	}
+	c.SignedKey = signedKey
 
 	return c.SignedKey, nil
 }
@@ -254,8 +261,17 @@ func (c *Client) GenerateSignedKeypair(principal string) (privateKey string, sig
 		return
 	}
 
-	privateKey = secret.Data["private_key"].(string)
-	signedKey = secret.Data["signed_key"].(string)
+	if secret == nil {
+		return "", "", errors.New("empty response from Vault")
+	}
+	privateKey, ok := secret.Data["private_key"].(string)
+	if !ok {
+		return "", "", errors.New("Vault response has no private_key")
+	}
+	signedKey, ok = secret.Data["signed_key"].(string)
+	if !ok {
+		return "", "", errors.New("Vault response has no signed_key")
+	}
 
 	return
 }
