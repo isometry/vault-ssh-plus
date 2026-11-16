@@ -63,8 +63,8 @@ func (ia *InternalAgent) run() {
 					continue
 				}
 			}
-			defer conn.Close()
-			go func(c io.ReadWriter) {
+			go func(c net.Conn) {
+				defer c.Close()
 				err := agent.ServeAgent(ia.keyring, c)
 				if err != nil && !errors.Is(err, io.EOF) {
 					log.Printf("could not serve ssh agent %v", err)

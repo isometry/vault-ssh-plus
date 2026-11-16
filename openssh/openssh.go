@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"syscall"
 
@@ -195,7 +196,24 @@ func (c *Client) Connect(connectionSharing bool) error {
 	cmd := exec.Command(clientBinary, c.Args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
-	return cmd.Run()
+	// Catch signals so we outlive ssh and our deferred cleanup runs. A terminal
+	// delivers SIGINT/SIGQUIT to ssh itself; only SIGTERM needs forwarding.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
+	defer signal.Stop(sigs)
+
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		for s := range sigs {
+			if s == syscall.SIGTERM {
+				_ = cmd.Process.Signal(s)
+			}
+		}
+	}()
+
+	return cmd.Wait()
 }
 
 func ParseSignedKey(certificateString string) (*ssh.Certificate, error) {

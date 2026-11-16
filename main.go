@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"syscall"
 
 	log "github.com/sirupsen/logrus"
@@ -99,13 +98,16 @@ func processCommand() int {
 			}
 			defer agent.Stop()
 
+			// return rather than log.Fatal so the deferred agent.Stop() removes its socket dir
 			privateKey, signedKey, err := vaultClient.GenerateSignedKeypair(sshClient.User)
 			if err != nil {
-				log.Fatal("failed to generate signed keypair: ", err)
+				log.Error("failed to generate signed keypair: ", err)
+				return 1
 			}
 
 			if err := agent.AddSignedKeyPair(privateKey, signedKey); err != nil {
-				log.Fatal("failed to add keypair to internal agent: ", err)
+				log.Error("failed to add keypair to internal agent: ", err)
+				return 1
 			}
 
 			// override default ssh-agent socket
@@ -130,8 +132,6 @@ func processCommand() int {
 				log.Fatal("failed to write signed key to file: ", err)
 			}
 
-			// ensure the signedKeyFile is deleted if we're killed
-			setupExitHandler(certificateFile)
 			defer os.Remove(certificateFile)
 
 			sshClient.PrependArgs([]string{"-o", fmt.Sprintf("CertificateFile=%s", certificateFile)})
@@ -145,6 +145,10 @@ func processCommand() int {
 
 	if err := sshClient.Connect(controlConnection); err != nil {
 		if exitError, ok := err.(*exec.ExitError); ok {
+			// shell convention: killed by signal N exits 128+N
+			if ws, ok := exitError.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				return 128 + int(ws.Signal())
+			}
 			return exitError.ExitCode()
 		}
 		log.Error(err)
@@ -152,16 +156,6 @@ func processCommand() int {
 	}
 
 	return 0
-}
-
-func setupExitHandler(fn string) {
-	s := make(chan os.Signal, 1)
-	signal.Notify(s, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
-	go func() {
-		<-s
-		_ = os.Remove(fn)
-		os.Exit(0)
-	}()
 }
 
 func defaultRoleToUser(vaultClient *signer.Client, sshClient *openssh.Client) bool {
