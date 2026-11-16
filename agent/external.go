@@ -6,12 +6,12 @@ import (
 	"net"
 	"os"
 	"os/user"
+	"slices"
 
 	log "github.com/sirupsen/logrus"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
-	"golang.org/x/exp/slices"
 )
 
 var sshKeyTypeMap = map[string][]string{

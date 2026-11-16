@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -9,7 +11,6 @@ import (
 	log "github.com/sirupsen/logrus"
 
 	"github.com/isometry/vault-ssh-plus/openssh"
-	"github.com/pkg/errors"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
@@ -77,12 +78,12 @@ func (ia *InternalAgent) run() {
 func (ia *InternalAgent) AddSignedKeyPair(privateKeyStr string, signedKeyStr string) (err error) {
 	privateKey, err := ssh.ParseRawPrivateKey([]byte(privateKeyStr))
 	if err != nil {
-		return errors.Wrap(err, "failed to parse private key")
+		return fmt.Errorf("failed to parse private key: %w", err)
 	}
 
 	certificate, err := openssh.ParseSignedKey(signedKeyStr)
 	if err != nil {
-		return errors.Wrap(err, "failed to parse signed public key")
+		return fmt.Errorf("failed to parse signed public key: %w", err)
 	}
 
 	return ia.keyring.Add(agent.AddedKey{

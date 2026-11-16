@@ -3,6 +3,8 @@ package openssh
 import (
 	"bufio"
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -12,7 +14,6 @@ import (
 
 	log "github.com/sirupsen/logrus"
 
-	"github.com/pkg/errors"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -98,7 +99,7 @@ func (c *Client) ParseConfig() error {
 
 	output, err := cmd.Output()
 	if err != nil {
-		return errors.Wrap(err, "getting ssh_config")
+		return fmt.Errorf("getting ssh_config: %w", err)
 	}
 
 	c.parseConfig(bytes.NewReader(output))
@@ -173,14 +174,14 @@ func (c *Client) SetSignedKey(key string) (err error) {
 func (c *Client) WriteCertificateFile() (string, error) {
 	signedKeyFile, err := os.CreateTemp("", "vssh-cert.*")
 	if err != nil {
-		return "", errors.Wrap(err, "creating temporary certificate file")
+		return "", fmt.Errorf("creating temporary certificate file: %w", err)
 	}
 	if _, err := signedKeyFile.Write([]byte(c.CertificateString)); err != nil {
-		return "", errors.Wrap(err, "writing certificate to temporary file")
+		return "", fmt.Errorf("writing certificate to temporary file: %w", err)
 	}
 
 	if err := signedKeyFile.Close(); err != nil {
-		return "", errors.Wrap(err, "closing temporary certificate file")
+		return "", fmt.Errorf("closing temporary certificate file: %w", err)
 	}
 	log.Debugf("certificate file written to %q", signedKeyFile.Name())
 

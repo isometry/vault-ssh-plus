@@ -1,6 +1,7 @@
 package signer
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -13,7 +14,6 @@ import (
 	"github.com/hashicorp/vault/api"
 	"github.com/isometry/vault-ssh-plus/agent"
 	"github.com/jessevdk/go-flags"
-	"github.com/pkg/errors"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -53,7 +53,7 @@ func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error)
 	parser := flags.NewParser(&options, flags.PassDoubleDash|flags.IgnoreUnknown)
 	unparsedArgs, err = parser.ParseArgs(args)
 	if err != nil {
-		return nil, errors.Wrap(err, "parsing arguments")
+		return nil, fmt.Errorf("parsing arguments: %w", err)
 	}
 
 	// explicitly setting a public key forces sign mode
@@ -69,7 +69,7 @@ func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error)
 		if strings.HasPrefix(options.PublicKey, "~/") {
 			home, err := os.UserHomeDir()
 			if err != nil {
-				return nil, errors.Wrap(err, "getting home directory")
+				return nil, fmt.Errorf("getting home directory: %w", err)
 			}
 
 			options.PublicKey = filepath.Join(home, options.PublicKey[2:])
@@ -80,18 +80,18 @@ func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error)
 			log.Debug("public key option set, reading file")
 			publicKey, err = os.ReadFile(options.PublicKey)
 			if err != nil {
-				return nil, errors.Wrap(err, "reading public key file")
+				return nil, fmt.Errorf("reading public key file: %w", err)
 			}
 		} else {
 			log.Debug("public key option NOT set, reading agent")
 			publicKey, err = agent.GetBestPublicKey(options.Type)
 			if err != nil {
-				return nil, errors.Wrap(err, "finding agent key")
+				return nil, fmt.Errorf("finding agent key: %w", err)
 			}
 		}
 
 		if err := client.SetPublicKey(publicKey); err != nil {
-			return nil, errors.Wrap(err, "setting public key")
+			return nil, fmt.Errorf("setting public key: %w", err)
 		}
 	}
 
@@ -103,12 +103,12 @@ func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error)
 func (c *Client) SetPublicKey(publicKey []byte) (err error) {
 	// publicKey, err := ioutil.ReadFile(fn)
 	// if err != nil {
-	// 	return errors.Wrap(err, "reading public key")
+	// 	return fmt.Errorf("reading public key: %w", err)
 	// }
 
 	_, _, _, _, err = ssh.ParseAuthorizedKey(publicKey)
 	if err != nil {
-		return errors.Wrap(err, "parsing public key")
+		return fmt.Errorf("parsing public key: %w", err)
 	}
 
 	c.PublicKey = publicKey
@@ -120,7 +120,7 @@ func (c *Client) SetPublicKey(publicKey []byte) (err error) {
 func GetTokenFromHelper() (string, error) {
 	token, err := exec.Command(clientBinary, "read", "-field=id", "auth/token/lookup-self").Output()
 	if err != nil {
-		return "", errors.Wrap(err, "getting token from helper")
+		return "", fmt.Errorf("getting token from helper: %w", err)
 	}
 
 	return string(token), nil
@@ -160,7 +160,7 @@ func (c *Client) connect() error {
 
 	api, err := GetVaultClient()
 	if err != nil {
-		return errors.Wrap(err, "initializing Vault client")
+		return fmt.Errorf("initializing Vault client: %w", err)
 	}
 	c.API = api
 
