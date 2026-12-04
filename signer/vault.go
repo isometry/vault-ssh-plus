@@ -1,11 +1,11 @@
 package signer
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"strings"
 
@@ -14,13 +14,15 @@ import (
 	"github.com/hashicorp/vault/api"
 	"github.com/isometry/vault-ssh-plus/agent"
 	"github.com/jessevdk/go-flags"
-	"github.com/pkg/errors"
 	"golang.org/x/crypto/ssh"
 )
 
+// exec.LookPath resolves this to vault.exe on Windows
+const clientBinary = "vault"
+
 type Client struct {
 	API        *api.Client
-	RoleConfig map[string]any
+	connectErr error // first failure of connect(), so the token helper runs once
 	Options    Options
 	PublicKey  []byte
 	SignedKey  string
@@ -48,14 +50,55 @@ type Extensions struct {
 	X11Forwarding   bool `long:"x11-forwarding" env:"VAULT_SSH_X11_FORWARDING" description:"Force permit-X11-forwarding extension"`
 }
 
+const (
+	// ssh(1) short options that take a value
+	sshValueFlags = "BbcDEeFIiJLlmOoPpQRSWw"
+	// our long options that take a value
+	signerValueFlags = "--mode --type --bits --path --role --ttl --public-key"
+)
+
+// splitDestination splits ssh arguments into the options before the destination
+// and everything from the destination on, so that the remote command is never
+// parsed for our flags (e.g. `vssh host cmd --path /data`).
+func splitDestination(args []string) (options, rest []string) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--" || len(arg) < 2 || arg[0] != '-':
+			return args[:i], args[i:]
+		case strings.HasPrefix(arg, "--"):
+			// "--ttl 60" takes the next argument; "--ttl=60" does not
+			if strings.Contains(" "+signerValueFlags+" ", " "+arg+" ") {
+				i++
+			}
+		default:
+			// a cluster like -vvv or -Nf; a value flag takes the rest of the
+			// cluster (-p22) or, if last, the next argument (-p 22)
+			for j := 1; j < len(arg); j++ {
+				if strings.IndexByte(sshValueFlags, arg[j]) >= 0 {
+					if j == len(arg)-1 {
+						i++
+					}
+					break
+				}
+			}
+		}
+	}
+
+	return args, nil
+}
+
 func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error) {
 	var options Options
 
+	optionArgs, rest := splitDestination(args)
+
 	parser := flags.NewParser(&options, flags.PassDoubleDash|flags.IgnoreUnknown)
-	unparsedArgs, err = parser.ParseArgs(args)
+	unparsedArgs, err = parser.ParseArgs(optionArgs)
 	if err != nil {
-		return nil, errors.Wrap(err, "parsing arguments")
+		return nil, fmt.Errorf("parsing arguments: %w", err)
 	}
+	unparsedArgs = append(unparsedArgs, rest...)
 
 	// explicitly setting a public key forces sign mode
 	if options.PublicKey != "" {
@@ -68,12 +111,12 @@ func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error)
 
 	if options.Mode == "sign" {
 		if strings.HasPrefix(options.PublicKey, "~/") {
-			currentUser, _ := user.Current()
+			home, err := os.UserHomeDir()
 			if err != nil {
-				return nil, errors.Wrap(err, "getting current user")
+				return nil, fmt.Errorf("getting home directory: %w", err)
 			}
 
-			options.PublicKey = filepath.Join(currentUser.HomeDir, options.PublicKey[2:])
+			options.PublicKey = filepath.Join(home, options.PublicKey[2:])
 		}
 
 		var publicKey []byte
@@ -81,24 +124,19 @@ func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error)
 			log.Debug("public key option set, reading file")
 			publicKey, err = os.ReadFile(options.PublicKey)
 			if err != nil {
-				return nil, errors.Wrap(err, "reading public key file")
+				return nil, fmt.Errorf("reading public key file: %w", err)
 			}
 		} else {
 			log.Debug("public key option NOT set, reading agent")
 			publicKey, err = agent.GetBestPublicKey(options.Type)
 			if err != nil {
-				return nil, errors.Wrap(err, "finding agent key")
+				return nil, fmt.Errorf("finding agent key: %w", err)
 			}
 		}
 
 		if err := client.SetPublicKey(publicKey); err != nil {
-			return nil, errors.Wrap(err, "setting public key")
+			return nil, fmt.Errorf("setting public key: %w", err)
 		}
-	}
-
-	client.API, err = GetVaultClient()
-	if err != nil {
-		return nil, errors.Wrap(err, "initializing Vault client")
 	}
 
 	client.Options = options
@@ -107,14 +145,9 @@ func ParseArgs(client *Client, args []string) (unparsedArgs []string, err error)
 }
 
 func (c *Client) SetPublicKey(publicKey []byte) (err error) {
-	// publicKey, err := ioutil.ReadFile(fn)
-	// if err != nil {
-	// 	return errors.Wrap(err, "reading public key")
-	// }
-
 	_, _, _, _, err = ssh.ParseAuthorizedKey(publicKey)
 	if err != nil {
-		return errors.Wrap(err, "parsing public key")
+		return fmt.Errorf("parsing public key: %w", err)
 	}
 
 	c.PublicKey = publicKey
@@ -126,7 +159,7 @@ func (c *Client) SetPublicKey(publicKey []byte) (err error) {
 func GetTokenFromHelper() (string, error) {
 	token, err := exec.Command(clientBinary, "read", "-field=id", "auth/token/lookup-self").Output()
 	if err != nil {
-		return "", errors.Wrap(err, "getting token from helper")
+		return "", fmt.Errorf("getting token from helper: %w", err)
 	}
 
 	return string(token), nil
@@ -157,7 +190,29 @@ func GetVaultClient() (*api.Client, error) {
 	return vaultClient, nil
 }
 
+// connect lazily creates the Vault client, so a missing token or unreachable
+// Vault only becomes fatal when a certificate is actually needed.
+func (c *Client) connect() error {
+	if c.API != nil || c.connectErr != nil {
+		return c.connectErr
+	}
+
+	api, err := GetVaultClient()
+	if err != nil {
+		c.connectErr = fmt.Errorf("initializing Vault client: %w", err)
+		return c.connectErr
+	}
+	c.API = api
+
+	return nil
+}
+
 func (c *Client) GetRoleData() map[string]any {
+	if err := c.connect(); err != nil {
+		log.Debug(err)
+		return nil
+	}
+
 	secret, err := c.API.Logical().Read(fmt.Sprintf("%s/roles/%s", c.Options.Path, c.Options.Role))
 	if err != nil || secret == nil {
 		return nil
@@ -192,6 +247,10 @@ func (c *Client) GetAllowedUser() string {
 
 // SignKey signs the configured public key, sets the SignedKey property to the filename of the signed key and returns the filename
 func (c *Client) SignKey(principal string) (string, error) {
+	if err := c.connect(); err != nil {
+		return "", err
+	}
+
 	request := make(map[string]any)
 
 	request["public_key"] = string(c.PublicKey)
@@ -207,13 +266,24 @@ func (c *Client) SignKey(principal string) (string, error) {
 		return "", err
 	}
 
-	c.SignedKey = signedKeySecret.Data["signed_key"].(string)
+	if signedKeySecret == nil {
+		return "", errors.New("empty response from Vault")
+	}
+	signedKey, ok := signedKeySecret.Data["signed_key"].(string)
+	if !ok {
+		return "", errors.New("Vault response has no signed_key")
+	}
+	c.SignedKey = signedKey
 
 	return c.SignedKey, nil
 }
 
 // GenerateSignedKeypair gets a (private, signed) key-pair
 func (c *Client) GenerateSignedKeypair(principal string) (privateKey string, signedKey string, err error) {
+	if err = c.connect(); err != nil {
+		return
+	}
+
 	request := make(map[string]any)
 
 	request["cert_type"] = "user"
@@ -231,8 +301,17 @@ func (c *Client) GenerateSignedKeypair(principal string) (privateKey string, sig
 		return
 	}
 
-	privateKey = secret.Data["private_key"].(string)
-	signedKey = secret.Data["signed_key"].(string)
+	if secret == nil {
+		return "", "", errors.New("empty response from Vault")
+	}
+	privateKey, ok := secret.Data["private_key"].(string)
+	if !ok {
+		return "", "", errors.New("Vault response has no private_key")
+	}
+	signedKey, ok = secret.Data["signed_key"].(string)
+	if !ok {
+		return "", "", errors.New("Vault response has no signed_key")
+	}
 
 	return
 }

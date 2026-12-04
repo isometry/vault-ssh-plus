@@ -3,26 +3,28 @@ package openssh
 import (
 	"bufio"
 	"bytes"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"syscall"
 
 	log "github.com/sirupsen/logrus"
 
-	"github.com/pkg/errors"
 	"golang.org/x/crypto/ssh"
 )
 
+// exec.LookPath resolves this to ssh.exe on Windows
+const clientBinary = "ssh"
+
 type Client struct {
 	Args               []string
-	HostConfig         []string
 	User               string
-	Hostname           string
 	Extensions         Extensions
 	CertificateString  string
-	CertificateFile    string
-	CertificateObject  *ssh.Certificate
 	ForceIdentityAgent bool
 }
 
@@ -85,7 +87,6 @@ type Extensions struct {
 	AgentForwarding bool
 	PortForwarding  bool
 	NoPTY           bool
-	UserRC          bool
 	X11Forwarding   bool
 }
 
@@ -96,10 +97,17 @@ func (c *Client) ParseConfig() error {
 
 	output, err := cmd.Output()
 	if err != nil {
-		return errors.Wrap(err, "getting ssh_config")
+		return fmt.Errorf("getting ssh_config: %w", err)
 	}
 
-	scanner := bufio.NewScanner(bytes.NewReader(output))
+	c.parseConfig(bytes.NewReader(output))
+
+	return nil
+}
+
+// parseConfig updates the Client from the `ssh -G` output read from r
+func (c *Client) parseConfig(r io.Reader) {
+	scanner := bufio.NewScanner(r)
 
 	for scanner.Scan() {
 		split := strings.SplitN(scanner.Text(), " ", 2)
@@ -112,19 +120,14 @@ func (c *Client) ParseConfig() error {
 		switch key {
 		case "user":
 			c.User = value
-		case "hostname":
-			c.Hostname = value
 		case "dynamicforward":
 			c.Extensions.PortForwarding = true
 		case "forwardagent":
-			if value == "yes" {
+			// ForwardAgent may be "yes", "no" or an agent socket path
+			if value != "no" {
 				c.Extensions.AgentForwarding = true
 			}
 		case "forwardx11":
-			if value == "yes" {
-				c.Extensions.X11Forwarding = true
-			}
-		case "forwardx11trusted":
 			if value == "yes" {
 				c.Extensions.X11Forwarding = true
 			}
@@ -140,8 +143,6 @@ func (c *Client) ParseConfig() error {
 			}
 		}
 	}
-
-	return nil
 }
 
 // ControlConnection checks for the existence of an active control connection
@@ -157,26 +158,28 @@ func (c *Client) PrependArgs(args []string) {
 	c.Args = append(args, c.Args...)
 }
 
-// SetSignedKey sets Client.SignedKey
-func (c *Client) SetSignedKey(key string) (err error) {
+// SetSignedKey validates the certificate and stores it for WriteCertificateFile
+func (c *Client) SetSignedKey(key string) error {
+	if _, err := ParseSignedKey(key); err != nil {
+		return err
+	}
 	c.CertificateString = key
-	c.CertificateObject, err = ParseSignedKey(key)
 
-	return
+	return nil
 }
 
 // WriteCertificateFile writes an ephemeral certificate file to disk
 func (c *Client) WriteCertificateFile() (string, error) {
 	signedKeyFile, err := os.CreateTemp("", "vssh-cert.*")
 	if err != nil {
-		return "", errors.Wrap(err, "creating temporary certificate file")
+		return "", fmt.Errorf("creating temporary certificate file: %w", err)
 	}
 	if _, err := signedKeyFile.Write([]byte(c.CertificateString)); err != nil {
-		return "", errors.Wrap(err, "writing certificate to temporary file")
+		return "", fmt.Errorf("writing certificate to temporary file: %w", err)
 	}
 
 	if err := signedKeyFile.Close(); err != nil {
-		return "", errors.Wrap(err, "closing temporary certificate file")
+		return "", fmt.Errorf("closing temporary certificate file: %w", err)
 	}
 	log.Debugf("certificate file written to %q", signedKeyFile.Name())
 
@@ -198,7 +201,23 @@ func (c *Client) Connect(connectionSharing bool) error {
 	cmd := exec.Command(clientBinary, c.Args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
-	return cmd.Run()
+	// Catch signals so we outlive ssh and our deferred cleanup runs, and pass
+	// them on so a signal sent to vssh alone still stops ssh. (A terminal also
+	// signals ssh directly; the duplicate is harmless.)
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
+	defer signal.Stop(sigs)
+
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		for s := range sigs {
+			_ = cmd.Process.Signal(s)
+		}
+	}()
+
+	return cmd.Wait()
 }
 
 func ParseSignedKey(certificateString string) (*ssh.Certificate, error) {
